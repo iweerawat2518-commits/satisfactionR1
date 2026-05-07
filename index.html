@@ -121,7 +121,7 @@
             <div class="bg-white rounded-xl shadow-md p-6 border-t-4 border-yellow-500">
                 <div class="flex justify-between items-center mb-4">
                     <h2 class="text-2xl font-bold text-gray-800"><i class="fa-solid fa-chart-pie mr-2 text-yellow-500"></i> สรุปผลการวิเคราะห์ข้อมูล</h2>
-                    <button onclick="renderDashboard()" class="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1 rounded text-sm"><i class="fa-solid fa-rotate-right"></i> รีเฟรช</button>
+                    <button onclick="refreshDashboard()" class="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1 rounded text-sm"><i class="fa-solid fa-rotate-right"></i> รีเฟรช</button>
                 </div>
                 
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
@@ -291,9 +291,9 @@
     <!-- ---------------------------------------------------- -->
     <script>
         // === การตั้งค่าเชื่อมต่อ Google Apps Script (นำ URL จาก Deploy มาใส่ตรงนี้) ===
-        const SCRIPT_URL = ''; 
+        const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbx4TqIMJv3L3F4HgOnZMhMFioYOunvC7qMQw1GTmtqINSFOEdfr_bixjotQgxVyizB1/exec'; // จำเป็นต้องระบุ URL นี้เพื่อให้บันทึกและดึงข้อมูลจาก GS ได้จริง
         
-        // สถานะและข้อมูลจำลอง (สำหรับการทดสอบหรือรัน Local ก่อนต่อ GAS)
+        // สถานะและข้อมูล
         let localData = []; 
         let currentAdminLoggedIn = false;
 
@@ -395,6 +395,24 @@
             `).join('');
         }
 
+        // --- ระบบดึงข้อมูลจาก Google Apps Script ---
+        function loadDataFromGAS(callback) {
+            if (!SCRIPT_URL) {
+                console.warn("ระบบทำงานอยู่ แต่ยังไม่ได้ระบุ SCRIPT_URL");
+                if (callback) callback();
+                return;
+            }
+            fetch(SCRIPT_URL)
+                .then(res => res.json())
+                .then(data => {
+                    if(Array.isArray(data)) {
+                        localData = data;
+                        if(callback) callback();
+                    }
+                })
+                .catch(e => console.error('Error fetching data from GAS:', e));
+        }
+
         // Initialize original form
         document.addEventListener('DOMContentLoaded', () => {
             renderForm();
@@ -404,14 +422,20 @@
             // Remove submit button from cloned form
             const submitBtnDiv = editContainer.querySelector('.text-center.pb-10');
             if(submitBtnDiv) submitBtnDiv.remove();
+
+            // โหลดข้อมูลจาก GS ทันทีเมื่อเปิดหน้าเว็บ
+            loadDataFromGAS();
         });
 
         // --- ระบบส่งข้อมูล ---
         document.getElementById('researchForm').addEventListener('submit', function(e) {
             e.preventDefault();
             
-            // Basic validation check (optional, here we allow submit but highlight missing in admin)
-            
+            if (!SCRIPT_URL) {
+                showMsg('แจ้งเตือน', 'กรุณาระบุ SCRIPT_URL ในโค้ดเพื่อบันทึกข้อมูลลงฐานข้อมูลจริง', 'error');
+                return;
+            }
+
             const btn = document.getElementById('btn-submit');
             const loader = document.getElementById('submit-loading');
             btn.classList.add('hidden');
@@ -419,40 +443,30 @@
             loader.classList.add('flex');
 
             const formData = new FormData(this);
-            const dataObj = Object.fromEntries(formData.entries());
-            dataObj.id = 'L' + Date.now(); // Mock ID for local
 
-            if(SCRIPT_URL === 'https://script.google.com/macros/s/AKfycbydjkCLk_thvQakam3Eusy2b-iQN1OzRIlIPInZlXanDAo4iRjaxcMVZ-mFNKYnryu7/exec') {
-                // Mock Saving if no GAS URL
-                setTimeout(() => {
-                    localData.push(dataObj);
-                    showMsg('สำเร็จ!', 'บันทึกข้อมูลเรียบร้อยแล้ว (Local Mode)', 'success');
-                    this.reset();
+            // Send to Google Apps Script เสมอ (ไม่มี Local mode)
+            fetch(SCRIPT_URL, { method: 'POST', body: formData })
+                .then(response => response.json())
+                .then(data => {
+                    if (data.result === 'success' || data.id) {
+                        showMsg('สำเร็จ!', 'บันทึกข้อมูลลงฐานข้อมูล Google Sheets เรียบร้อยแล้ว', 'success');
+                        this.reset();
+                        document.querySelectorAll('input[type="radio"]').forEach(el => el.checked = false);
+                        // โหลดข้อมูลมาเตรียมไว้เบื้องหลัง
+                        loadDataFromGAS();
+                    } else {
+                        showMsg('ข้อผิดพลาด', 'ไม่สามารถบันทึกข้อมูลได้: ' + (data.error || ''), 'error');
+                    }
+                })
+                .catch(error => {
+                    console.error('Error!', error.message);
+                    showMsg('ข้อผิดพลาด', 'ระบบขัดข้อง ไม่สามารถเชื่อมต่อฐานข้อมูลได้', 'error');
+                })
+                .finally(() => {
                     btn.classList.remove('hidden');
                     loader.classList.add('hidden');
                     loader.classList.remove('flex');
-                    // Remove checked styling
-                    document.querySelectorAll('input[type="radio"]').forEach(el => el.checked = false);
-                }, 1000);
-            } else {
-                // Send to Google Apps Script
-                fetch(SCRIPT_URL, { method: 'POST', body: formData })
-                    .then(response => response.json())
-                    .then(data => {
-                        localData.push(dataObj); // update local state for immediate dashboard view
-                        showMsg('สำเร็จ!', 'บันทึกข้อมูลลงฐานข้อมูลเรียบร้อยแล้ว', 'success');
-                        this.reset();
-                    })
-                    .catch(error => {
-                        console.error('Error!', error.message);
-                        showMsg('ข้อผิดพลาด', 'ไม่สามารถบันทึกข้อมูลได้ กรุณาลองใหม่', 'error');
-                    })
-                    .finally(() => {
-                        btn.classList.remove('hidden');
-                        loader.classList.add('hidden');
-                        loader.classList.remove('flex');
-                    });
-            }
+                });
         });
 
         // --- ระบบ UI / Navigation ---
@@ -472,8 +486,27 @@
             document.querySelectorAll('.nav-btn').forEach(btn => btn.classList.remove('bg-blue-900'));
             if(view !== 'admin') document.getElementById(`nav-${view}`).classList.add('bg-blue-900');
 
-            if(view === 'dashboard') renderDashboard();
-            if(view === 'admin') renderAdminTable();
+            // ดึงข้อมูลล่าสุดจาก GS ทุกครั้งที่สลับไปหน้า Dashboard หรือ Admin
+            if(view === 'dashboard') {
+                loadDataFromGAS(() => renderDashboard());
+            }
+            if(view === 'admin') {
+                loadDataFromGAS(() => renderAdminTable());
+            }
+        }
+
+        function refreshDashboard() {
+            const btn = event.currentTarget;
+            const originalHtml = btn.innerHTML;
+            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> กำลังโหลด...';
+            btn.disabled = true;
+            
+            loadDataFromGAS(() => {
+                renderDashboard();
+                btn.innerHTML = originalHtml;
+                btn.disabled = false;
+                showMsg('อัปเดตข้อมูล', 'ดึงข้อมูลล่าสุดจาก Google Sheets เรียบร้อยแล้ว', 'success');
+            });
         }
 
         // --- ระบบ Dashboard และคำนวณสถิติ ---
@@ -718,6 +751,11 @@
 
         function submitEditForm() {
             if(editingIndex === -1) return;
+            if (!SCRIPT_URL) {
+                showMsg('แจ้งเตือน', 'กรุณาระบุ SCRIPT_URL ก่อนทำการแก้ไขข้อมูล', 'error');
+                return;
+            }
+
             const form = document.getElementById('editForm');
             const formData = new FormData(form);
             const updatedData = Object.fromEntries(formData.entries());
@@ -729,30 +767,29 @@
             btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i> กำลังบันทึก...';
             btn.disabled = true;
 
-            if(SCRIPT_URL !== '') {
-                // Sent Update to GAS
-                fetch(SCRIPT_URL, { method: 'POST', body: formData })
-                .then(res => res.json())
-                .then(() => {
-                    localData[editingIndex] = updatedData;
-                    renderAdminTable();
-                    closeEditModal();
-                    showMsg('สำเร็จ', 'อัปเดตข้อมูลเรียบร้อยแล้ว', 'success');
-                }).finally(() => {
-                    btn.innerHTML = '<i class="fa-solid fa-save mr-1"></i> บันทึกการแก้ไข';
-                    btn.disabled = false;
-                });
-            } else {
-                // Local only
-                setTimeout(() => {
-                    localData[editingIndex] = updatedData;
-                    renderAdminTable();
-                    closeEditModal();
-                    showMsg('สำเร็จ', 'อัปเดตข้อมูลเรียบร้อยแล้ว (Local)', 'success');
-                    btn.innerHTML = '<i class="fa-solid fa-save mr-1"></i> บันทึกการแก้ไข';
-                    btn.disabled = false;
-                }, 500);
-            }
+            // Sent Update to GAS เท่านั้น (ไม่มี Local mode)
+            fetch(SCRIPT_URL, { method: 'POST', body: formData })
+            .then(res => res.json())
+            .then(data => {
+                if(data.result === 'success') {
+                    // โหลดข้อมูลทั้งหมดจาก GS ใหม่หลังจากอัปเดตสำเร็จ
+                    loadDataFromGAS(() => {
+                        renderAdminTable();
+                        closeEditModal();
+                        showMsg('สำเร็จ', 'อัปเดตข้อมูลลง Google Sheets เรียบร้อยแล้ว', 'success');
+                    });
+                } else {
+                    showMsg('ข้อผิดพลาด', 'ไม่สามารถบันทึกการแก้ไขได้', 'error');
+                }
+            })
+            .catch(error => {
+                console.error(error);
+                showMsg('ข้อผิดพลาด', 'ระบบขัดข้อง ไม่สามารถเชื่อมต่อฐานข้อมูลได้', 'error');
+            })
+            .finally(() => {
+                btn.innerHTML = '<i class="fa-solid fa-save mr-1"></i> บันทึกการแก้ไข';
+                btn.disabled = false;
+            });
         }
 
         // --- Utils: Message Box ---
